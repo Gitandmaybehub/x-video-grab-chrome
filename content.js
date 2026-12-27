@@ -5,6 +5,9 @@ if (!window.__xvg) {
   const byMedia = new Map();
   const byTweet = new Map();
 
+  const ALLOWED_VIDEO_URL = /^https:\/\/(?:video|[a-z0-9-]+)\.twimg\.com\//;
+  const isAllowedVideoUrl = (u) => typeof u === "string" && ALLOWED_VIDEO_URL.test(u);
+
   // "https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/abc.jpg?x" -> "ext_tw_video_thumb/123/pu/img/abc"
   const thumbKey = (u) => {
     try { return new URL(u).pathname.replace(/^\/|\.\w+$/g, ""); } catch (e) { return ""; }
@@ -13,8 +16,11 @@ if (!window.__xvg) {
   window.addEventListener("message", (e) => {
     if (e.source !== window || !e.data || !Array.isArray(e.data.xvg)) return;
     for (const v of e.data.xvg) {
-      byMedia.set(thumbKey(v.thumb), v);
-      if (v.tweetId && !byTweet.has(v.tweetId)) byTweet.set(v.tweetId, v);
+      if (!v || typeof v !== "object" || !isAllowedVideoUrl(v.mp4)) continue;
+      const key = thumbKey(v.thumb);
+      if (key) byMedia.set(key, v);
+      const tid = typeof v.tweetId === "string" && /^\d+$/.test(v.tweetId) ? v.tweetId : "";
+      if (tid && !byTweet.has(tid)) byTweet.set(tid, v);
     }
   });
 
@@ -49,13 +55,14 @@ if (!window.__xvg) {
     const video = videos[0].v;
     const t = tweetOf(video);
     // GIFs play straight from an mp4 link.
-    if (/^https:\/\/video\.twimg\.com\/.+\.mp4/.test(video.currentSrc || video.src)) {
-      return { ...t, url: video.currentSrc || video.src };
+    const src = video.currentSrc || video.src;
+    if (isAllowedVideoUrl(src) && /\.mp4(?:[?#]|$)/.test(src)) {
+      return { ...t, url: src };
     }
     const poster = video.getAttribute("poster") || "";
     const hit = byMedia.get(thumbKey(poster)) || (t.tweetId && byTweet.get(t.tweetId));
     const mediaId = (poster.match(/_thumb\/(\d+)\//) || [])[1] || "";
-    if (hit) return { user: t.user || hit.user, tweetId: t.tweetId || hit.tweetId, url: hit.mp4 };
+    if (hit && isAllowedVideoUrl(hit.mp4)) return { user: t.user || hit.user, tweetId: t.tweetId || hit.tweetId, url: hit.mp4 };
     return { ...t, mediaId };
   }
 
