@@ -1,5 +1,8 @@
 // Icon click: ask the page which video is on screen, then download it.
 
+const ALLOWED_VIDEO_URL = /^https:\/\/(?:video|[a-z0-9-]+)\.twimg\.com\//;
+const isAllowedVideoUrl = (u) => typeof u === "string" && ALLOWED_VIDEO_URL.test(u);
+
 function badge(tabId, text, color, title) {
   chrome.action.setBadgeText({ tabId, text });
   chrome.action.setBadgeBackgroundColor({ tabId, color });
@@ -19,6 +22,7 @@ async function ask(tabId) {
 
 // Backup source: X's public embed data for a single tweet.
 async function lookup(tweetId, mediaId) {
+  if (typeof tweetId !== "string" || !/^\d+$/.test(tweetId)) return null;
   const token = ((Number(tweetId) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
   const r = await fetch(`https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&token=${token}&lang=en`);
   if (!r.ok) return null;
@@ -30,7 +34,7 @@ async function lookup(tweetId, mediaId) {
   const best = pick.video_info.variants
     .filter((v) => v.content_type === "video/mp4")
     .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
-  return best ? { url: best.url, user: d.user && d.user.screen_name } : null;
+  return best && isAllowedVideoUrl(best.url) ? { url: best.url, user: d.user && d.user.screen_name } : null;
 }
 
 async function grab(tab) {
@@ -41,11 +45,17 @@ async function grab(tab) {
   try {
     let v = await ask(tab.id);
     if (!v || v.error) throw new Error(v ? v.error : "No video on screen");
+    if (v.url && !isAllowedVideoUrl(v.url)) {
+      throw new Error("Blocked unexpected video URL.");
+    }
     if (!v.url && v.tweetId) {
-      const found = await lookup(v.tweetId, v.mediaId);
+      const tweetId = String(v.tweetId);
+      if (!/^\d+$/.test(tweetId)) throw new Error("Invalid tweet ID.");
+      const found = await lookup(tweetId, v.mediaId);
       if (found) v = { ...v, ...found, user: v.user || found.user };
     }
     if (!v.url) throw new Error("Could not find this video. Reload the page and try again.");
+    if (!isAllowedVideoUrl(v.url)) throw new Error("Blocked unexpected video URL.");
     const name = `X video ${v.user || "x"} ${v.tweetId || Date.now()}.mp4`.replace(/[^\w .-]/g, "");
     await chrome.downloads.download({ url: v.url, filename: name });
     badge(tab.id, "✓", "#00ba7c", "Downloading " + name);
@@ -55,4 +65,3 @@ async function grab(tab) {
 }
 
 chrome.action.onClicked.addListener(grab);
-self.grab = grab;
